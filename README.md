@@ -40,7 +40,6 @@ python .\tools\can_lab_server.py
 | `build.ps1` / `upload.ps1` / `monitor.ps1` | 一键编译/烧录/串口监视 |
 | `tools/` | PC 侧服务器、网页控制台、双节点仪表盘 |
 | `tests/test_parse_log.py` | 日志解析离线回归 |
-| `docs/` | 控制台界面截图 |
 | `说明.md` | 设计、引脚、实测数据（完整版） |
 | `过程记录.md` | 开发过程、坑与修复 |
 
