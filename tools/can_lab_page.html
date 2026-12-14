@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32 CAN 回环试验台</title>
+<style>
+:root{
+  --bg:#0d1117; --card:#161b22; --line:#21262d; --ink:#e6edf3; --ink2:#8b949e;
+  --acc:#2f81f7; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --mono:#0a0d12;
+  --tx:#79c0ff; --rx:#7ee787;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+     font:14px/1.55 -apple-system,"Segoe UI",system-ui,"Microsoft YaHei",sans-serif}
+
+/* ---------------- 顶栏 ---------------- */
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+       padding:11px 18px;border-bottom:1px solid var(--line);background:#11151c;
+       position:sticky;top:0;z-index:20}
+header h1{font-size:16px;margin:0;font-weight:600;margin-right:6px}
+.pill{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);
+      color:var(--ink2);background:#0f141a;white-space:nowrap;
+      font-variant-numeric:tabular-nums}
+.pill.ok{color:var(--ok);border-color:#1d4428;background:#0f1a13}
+.pill.bad{color:var(--bad);border-color:#4a1f1d;background:#1a0f0f}
+.pill.warn{color:var(--warn);border-color:#4a3a12;background:#1a1508}
+.pill.acc{color:#79c0ff;border-color:#1f4b7a;background:#0d1725}
+.pill b{font-weight:600}
+.spacer{flex:1 1 auto}
+
+/* ---------------- 主体 ---------------- */
+main{display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:14px;
+     padding:14px 18px 18px;align-items:start}
+@media (max-width:1180px){main{grid-template-columns:1fr}}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+      padding:12px 13px;margin-bottom:12px}
+.card h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+         color:var(--ink2);margin:0 0 10px;display:flex;gap:8px;align-items:center}
+.card h2 .tag{margin-left:auto;font-size:10.5px;text-transform:none;
+              letter-spacing:0;color:#54606e}
+.col{min-width:0}
+
+/* ---------------- 计数卡 ---------------- */
+.counts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+@media (max-width:760px){.counts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cnt{background:#0f141a;border:1px solid var(--line);border-radius:9px;
+     padding:9px 10px;min-width:0}
+.cnt .k{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;
+        color:var(--ink2);white-space:nowrap}
+.cnt .v{font-size:26px;font-weight:600;line-height:1.18;
+        font-variant-numeric:tabular-nums;word-break:break-all}
+.cnt .s{font-size:11px;color:#54606e;white-space:nowrap;overflow:hidden;
+        text-overflow:ellipsis}
+.cnt.alarm{border-color:#5c2320;background:#1a0f0f}
+.cnt.alarm .v{color:var(--bad)}
+.cnt.good .v{color:var(--ok)}
+.cnt.warn .v{color:var(--warn)}
+
+/* 匹配率进度条 */
+.ratio{margin-top:11px}
+.ratio .top{display:flex;justify-content:space-between;font-size:12px;
+            color:var(--ink2);margin-bottom:5px}
+.bar{height:9px;background:#0b0e12;border-radius:5px;overflow:hidden;
+     border:1px solid #1c222b}
+.bar>i{display:block;height:100%;width:0;border-radius:5px;
+       background:linear-gradient(90deg,#2f81f7,#3fb950);transition:width .3s ease}
+.bar.ok>i{background:linear-gradient(90deg,#2ea043,#3fb950)}
+.bar.warn>i{background:linear-gradient(90deg,#9e6a03,#d29922)}
+.bar.bad>i{background:linear-gradient(90deg,#a6261f,#f85149)}
+
+/* ---------------- 链路健康 ---------------- */
+.health{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:760px){.health{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.hcell{background:#0f141a;border:1px solid var(--line);border-radius:8px;
+       padding:7px 9px}
+.hcell .k{font-size:10.5px;color:var(--ink2);text-transform:uppercase;
+          letter-spacing:.05em;white-space:nowrap}
+.hcell .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v.green{color:var(--ok)} .v.yellow{color:var(--warn)} .v.red{color:var(--bad)}
+.v.dim{color:var(--ink2)}
+
+.statedot{display:inline-block;width:8px;height:8px;border-radius:50%;
+          background:#4b5563;margin-right:5px;vertical-align:1px}
+.statedot.green{background:var(--ok)} .statedot.yellow{background:var(--warn)}
+.statedot.red{background:var(--bad)}
+.statedot.blue{background:var(--acc);animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #2f81f700}50%{box-shadow:0 0 0 5px #2f81f733}}
+
+/* 队列深度 */
+.qwrap{margin-top:9px}
+.qwrap .top{display:flex;justify-content:space-between;font-size:12px;
+            color:var(--ink2);margin-bottom:4px}
+.qbar{height:7px;background:#0b0e12;border:1px solid #1c222b;border-radius:4px;
+      overflow:hidden}
+.qbar>i{display:block;height:100%;width:0;
+        background:linear-gradient(90deg,#2f81f7,#79c0ff);transition:width .3s}
+.qbar.hot>i{background:linear-gradient(90deg,#9e6a03,#d29922)}
+
+/* ---------------- 曲线 ---------------- */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:900px){.charts{grid-template-columns:1fr}}
+.chart{background:#0a0d12;border:1px solid var(--line);border-radius:9px;
+       padding:8px 9px 4px}
+.chart .head{display:flex;justify-content:space-between;align-items:baseline;
+             font-size:11.5px;color:var(--ink2);margin-bottom:3px}
+.chart .head b{font-size:15px;color:var(--ink);font-weight:600;
+               font-variant-numeric:tabular-nums}
+.chart canvas{display:block;width:100%;height:104px}
+
+/* ---------------- 收发流水 ---------------- */
+.flow{max-height:340px;overflow:auto;border:1px solid var(--line);
+      border-radius:8px;background:#0a0d12}
+.flow::-webkit-scrollbar{width:9px;height:9px}
+.flow::-webkit-scrollbar-thumb{background:#2b333d;border-radius:5px}
+table.flow-t{width:100%;border-collapse:collapse;font-size:12.5px;
+             font-family:ui-monospace,Consolas,"Courier New",monospace}
+table.flow-t th{position:sticky;top:0;background:#11151c;color:var(--ink2);
+                font-weight:500;font-size:11px;text-align:left;padding:5px 8px;
+                border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+table.flow-t td{padding:4px 8px;border-bottom:1px solid #161c23;
+                white-space:nowrap;color:#c9d1d9}
+table.flow-t tr.bad{background:#2a1211}
+table.flow-t tr.bad td{color:#ff9d95}
+table.flow-t td.bytes{color:var(--tx);letter-spacing:.02em}
+table.flow-t td.ok{color:var(--ok)}
+table.flow-t td.no{color:var(--bad);font-weight:600}
+table.flow-t .empty td{color:#54606e;text-align:center;padding:16px 8px}
+.flow-hint{font-size:11.5px;color:#54606e;margin-top:6px}
+
+/* ---------------- 控制面板 ---------------- */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+@media (max-width:520px){.grid2{grid-template-columns:1fr}}
+.field{display:flex;flex-direction:column;gap:3px;margin:6px 0}
+.field>label{font-size:11.5px;color:var(--ink2)}
+.field .inline{display:flex;gap:6px;align-items:center}
+button{background:#1b222c;color:var(--ink);border:1px solid var(--line);
+       border-radius:7px;padding:7px 11px;font:inherit;font-size:13px;cursor:pointer;
+       transition:background .15s,border-color .15s,color .15s;white-space:nowrap}
+button:hover{border-color:#3a4553;background:#212a36}
+button.pri{background:#1f6feb;border-color:#1f6feb}
+button.pri:hover{background:#2f7ff5}
+button.ok{background:#12351c;border-color:#2ea043;color:#7ee787}
+button.danger{background:#2a1211;border-color:#7a2622;color:#ff7b72}
+button.ghost{background:transparent;color:var(--ink2)}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.4;cursor:not-allowed}
+input,select{background:#0f141a;color:var(--ink);border:1px solid var(--line);
+             border-radius:6px;padding:6px 8px;font:inherit;font-size:13px;
+             font-family:ui-monospace,Consolas,monospace;min-width:0;width:100%}
+input:focus,select:focus{outline:none;border-color:#1f6beb}
+.row{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.hint{font-size:11.5px;color:#54606e;line-height:1.5}
+
+/* 分段选择（模式 / 波特率） */
+.seg{display:flex;gap:0;border:1px solid var(--line);border-radius:7px;
+     overflow:hidden;width:100%}
+.seg button{flex:1 1 0;border:0;border-radius:0;background:#0f141a;
+            color:var(--ink2);padding:6px 4px;font-size:12.5px;
+            font-family:ui-monospace,Consolas,monospace}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:#10243d;color:#79c0ff;font-weight:600}
+.seg button:hover{background:#182430}
+.seg button.on:hover{background:#16304f}
+
+/* ---------------- 终端 ---------------- */
+.term{display:flex;flex-direction:column;background:var(--mono);
+      border:1px solid var(--line);border-radius:10px;overflow:hidden;
+      height:560px;min-height:320px}
+@media (min-width:1181px){
+  /* 宽屏时右侧日志跟着视口走，但**不**用 sticky：左列很长时 sticky 会让
+     面板停在半空、下面留一片空白。这里用 align-self 撑满右列即可。 */
+  .term{height:calc(100vh - 100px);min-height:420px;position:sticky;top:62px}
+}
+.term-h{display:flex;justify-content:space-between;align-items:center;gap:8px;
+        padding:7px 11px;background:#11151c;border-bottom:1px solid var(--line);
+        font-size:12px;color:var(--ink2)}
+.term-h .ops{display:flex;gap:6px}
+.term-h button{padding:4px 9px;font-size:11.5px}
+.term-h button.on{background:#10243d;border-color:#1f4b7a;color:#79c0ff}
+.term pre{margin:0;padding:9px 11px;flex:1;overflow:auto;
+          font-family:ui-monospace,Consolas,"Courier New",monospace;
+          font-size:12px;line-height:1.5;white-space:pre-wrap;
+          word-break:break-word;color:#c9d1d9}
+.term pre::-webkit-scrollbar{width:9px;height:9px}
+.term pre::-webkit-scrollbar-thumb{background:#2b333d;border-radius:5px}
+.term .l-boot{color:#79c0ff}   .term .l-cfg{color:#a5d6ff}
+.term .l-tx{color:#8fb8e8}     .term .l-rx{color:#9be9a8}
+.term .l-rxbad{color:#ff9d95;background:#2a1211}
+.term .l-stat{color:#d2a8ff}   .term .l-evtbad{color:#ff7b72;font-weight:600}
+.term .l-evt{color:#e3b341}    .term .l-burst{color:#7ee787}
+.term .l-flt{color:#79d7d7}    .term .l-cmd{color:#ffd866}
+.term .l-help{color:#8b949e}   .term .l-raw{color:#e6edf3}
+.term .l-unknown{color:#6e7681;font-style:italic}
+.banner{border:1px solid #4a1f1d;background:#1a0f0f;color:#ff9d95;
+        border-radius:8px;padding:8px 11px;font-size:12.5px;margin-bottom:9px;
+        display:none}
+.banner.info{border-color:#1f4b7a;background:#0d1725;color:#9ecbff}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ESP32 CAN 回环试验台</h1>
+  <span class="pill" id="pillSer">串口 -</span>
+  <span class="pill" id="pillMode">模式 -</span>
+  <span class="pill" id="pillRate">波特率 -</span>
+  <span class="pill" id="pillDev">设备离线</span>
+  <span class="spacer"></span>
+  <span class="pill" id="pillUpd">-</span>
+</header>
+
+<main>
+  <!-- ==================== 左列 ==================== -->
+  <div class="col">
+
+    <div class="card">
+      <h2>实时计数 <span class="tag" id="statAge">-</span></h2>
+      <div class="counts">
+        <div class="cnt" id="cTx">
+          <div class="k">tx 发送</div><div class="v" id="vTx">0</div>
+          <div class="s" id="sTx">-</div>
+        </div>
+        <div class="cnt" id="cRx">
+          <div class="k">rx 接收</div><div class="v" id="vRx">0</div>
+          <div class="s" id="sRx">-</div>
+        </div>
+        <div class="cnt good" id="cMatch">
+          <div class="k">match 匹配</div><div class="v" id="vMatch">0</div>
+          <div class="s" id="sMatch">-</div>
+        </div>
+        <div class="cnt" id="cMismatch">
+          <div class="k">mismatch 失配</div><div class="v" id="vMismatch">0</div>
+          <div class="s" id="sMismatch">-</div>
+        </div>
+        <div class="cnt" id="cDrop">
+          <div class="k">drop 丢弃</div><div class="v" id="vDrop">0</div>
+          <div class="s" id="sDrop">-</div>
+        </div>
+      </div>
+      <div class="ratio">
+        <div class="top">
+          <span>匹配率 match / tx</span>
+          <span id="ratioTxt">-</span>
+        </div>
+        <div class="bar" id="ratioBar"><i id="ratioFill"></i></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>链路健康 <span class="tag">tec/rec = 0 为绿，&gt;0 黄，bus-off 红</span></h2>
+      <div class="health">
+        <div class="hcell">
+          <div class="k">state</div>
+          <div class="v dim" id="vState"><span class="statedot"></span>-</div>
+        </div>
+        <div class="hcell"><div class="k">tec</div><div class="v dim" id="vTec">-</div></div>
+        <div class="hcell"><div class="k">rec</div><div class="v dim" id="vRec">-</div></div>
+        <div class="hcell"><div class="k">bus_err</div><div class="v dim" id="vBusErr">-</div></div>
+        <div class="hcell"><div class="k">q 队列深度</div><div class="v dim" id="vQ">-</div></div>
+        <div class="hcell"><div class="k">锁存故障</div><div class="v dim" id="vFault">-</div></div>
+      </div>
+      <div class="qwrap">
+        <div class="top"><span>接收软件队列 q=当前/容量</span><span id="qTxt">-</span></div>
+        <div class="qbar" id="qBar"><i id="qFill"></i></div>
+      </div>
+      <div class="hint" id="faultHint" style="margin-top:8px">-</div>
+    </div>
+
+    <div class="card">
+      <h2>吞吐与延迟（最近 60 秒）</h2>
+      <div class="charts">
+        <div class="chart">
+          <div class="head"><span>rx 帧率</span><b id="rateNow">-</b></div>
+          <canvas id="cRate"></canvas>
+        </div>
+        <div class="chart">
+          <div class="head"><span>回环延迟 lat</span><b id="latNow">-</b></div>
+          <canvas id="cLat"></canvas>
+        </div>
+      </div>
+      <div class="hint" style="margin-top:7px">
+        每 500ms 采样一次；曲线只保留内存里的最近 60 秒，刷新页面后从空开始。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>收发流水 <span class="tag" id="flowCount">-</span></h2>
+      <div class="flow">
+        <table class="flow-t">
+          <thead><tr>
+            <th>时间</th><th>seq</th><th>id</th><th>dlc</th>
+            <th>data</th><th>lat</th><th>校验</th>
+          </tr></thead>
+          <tbody id="flowBody">
+            <tr class="empty"><td colspan="7">还没有收发记录，点下面「突发测试」或让固件跑起来</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="flow-hint">
+        同一 seq 的 tx/rx 合并成一行；<span style="color:#ff9d95">ok=0</span> 整行标红。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>控制面板</h2>
+
+      <div class="field">
+        <label>模式 m &lt;loop|bus&gt;　<span class="hint" id="modeHint">-</span></label>
+        <div class="seg" id="segMode">
+          <button data-cmd="m loop">loop 软件回环</button>
+          <button data-cmd="m bus">bus 真实总线</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>波特率 b &lt;rate&gt;</label>
+        <div class="seg" id="segRate">
+          <button data-cmd="b 125000">125k</button>
+          <button data-cmd="b 250000">250k</button>
+          <button data-cmd="b 500000">500k</button>
+          <button data-cmd="b 1000000">1M</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label>发送 ID i &lt;id&gt;（11 位，0..0x7FF）</label>
+          <div class="inline">
+            <input id="inId" value="0x123" spellcheck="false">
+            <button onclick="sendInput('i', 'inId')">下发</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>周期 p &lt;ms&gt;（10..10000）</label>
+          <div class="inline">
+            <input id="inPeriod" value="500" spellcheck="false">
+            <button onclick="sendInput('p', 'inPeriod')">下发</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>过滤器 f &lt;id&gt; &lt;mask&gt;</label>
+        <div class="inline">
+          <input id="inFltId" value="0x123" spellcheck="false" style="flex:1 1 0">
+          <input id="inFltMask" value="0x7FF" spellcheck="false" style="flex:1 1 0">
+          <button onclick="sendFilter()">下发</button>
+        </div>
+        <div class="hint" id="fltHint">过滤器判定结果会显示在这里。</div>
+      </div>
+
+      <div class="row">
+        <button class="pri" onclick="cmd('s')">查状态 (s)</button>
+        <button onclick="cmd('t')">暂停/恢复 (t)</button>
+        <button onclick="cmd('h')">帮助 (h)</button>
+      </div>
+      <div class="row">
+        <button class="ok" onclick="cmd('r')">清零统计 (r)</button>
+        <button class="danger" onclick="cmd('c')">清故障 (c)</button>
+        <button class="danger" onclick="doReset()">重启板子</button>
+      </div>
+
+      <div class="field" style="margin-top:10px">
+        <label>突发压力测试 u &lt;n&gt;</label>
+        <div class="inline">
+          <input id="inBurst" value="100" spellcheck="false" style="flex:1 1 0">
+          <button class="pri" onclick="sendInput('u', 'inBurst')">连发 n 帧</button>
+        </div>
+        <div class="hint" id="burstHint">固件发完会打一行 [burst]，结果显示在这里。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 右列：串口日志 ==================== -->
+  <div class="col">
+    <div class="banner" id="banner"></div>
+    <div class="term">
+      <div class="term-h">
+        <span id="termTitle">设备串口原始日志</span>
+        <span class="ops">
+          <button id="btnFollow" class="on" onclick="toggleFollow()">自动跟随</button>
+          <button onclick="clearLog()">清屏</button>
+        </span>
+      </div>
+      <pre id="tSerial"></pre>
+    </div>
+  </div>
+</main>
+
+<script>
+/* ============================================================
+   状态
+   ============================================================ */
+var st = null;            /* 最近一次 /api/state */
+var logSince = 0;         /* 增量日志游标 */
+var follow = true;        /* 自动滚到底 */
+var offlineSince = null;  /* 服务器掉线起始时刻 */
+var chartSig = { rate: '', lat: '' };
+var flowSig = '';
+
+function el(id){ return document.getElementById(id); }
+function jget(url, opt){
+  return fetch(url, opt || {cache:'no-store'}).then(function(r){
+    return r.text().then(function(t){
+      var body;
+      try { body = t ? JSON.parse(t) : {}; }
+      catch(e){ throw new Error(url + ' -> 非 JSON: ' + t.slice(0, 120)); }
+      if (!r.ok) throw new Error((body && body.error) || (url + ' -> HTTP ' + r.status));
+      return body;
+    });
+  });
+}
+function setPill(id, text, cls){
+  var n = el(id);
+  n.textContent = text;
+  n.className = 'pill' + (cls ? ' ' + cls : '');
+}
+function esc(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function fmt(n){
+  if (n === null || n === undefined) return '-';
+  if (typeof n !== 'number') return String(n);
+  return n.toLocaleString('en-US');
+}
+
+/* ============================================================
+   计数卡
+   ============================================================ */
+function delta(now, prev){
+  if (prev === null || prev === undefined) return '-';
+  var d = now - prev;
+  if (!isFinite(d)) return '-';
+  return (d > 0 ? '+' : '') + d;
+}
+
+var prev = {tx:null, rx:null, match:null, mismatch:null, drop:null};
+
+function renderCounts(s){
+  var t = s.stats.tx || 0, rx = s.stats.rx || 0, m = s.stats.match || 0;
+  var mm = s.stats.mismatch || 0, dr = s.stats.drop || 0;
+
+  el('vTx').textContent = fmt(t);
+  el('vRx').textContent = fmt(rx);
+  el('vMatch').textContent = fmt(m);
+  el('vMismatch').textContent = fmt(mm);
+  el('vDrop').textContent = fmt(dr);
+
+  el('sTx').textContent = '较上次 ' + delta(t, prev.tx);
+  el('sRx').textContent = '较上次 ' + delta(rx, prev.rx);
+  el('sMatch').textContent = '较上次 ' + delta(m, prev.match);
+  el('sMismatch').textContent = '较上次 ' + delta(mm, prev.mismatch);
+  el('sDrop').textContent = '较上次 ' + delta(dr, prev.drop);
+
+  prev.tx = t; prev.rx = rx; prev.match = m;
+  prev.mismatch = mm; prev.drop = dr;
+
+  /* mismatch / drop > 0 整卡标红（契约要求） */
+  el('cMismatch').className = 'cnt' + (mm > 0 ? ' alarm' : '');
+  el('cDrop').className = 'cnt' + (dr > 0 ? ' alarm' : '');
+  el('cMatch').className = 'cnt' + (m > 0 && mm === 0 ? ' good' : '');
+  el('cTx').className = 'cnt';
+  el('cRx').className = 'cnt' + (s.stats.fail > 0 ? ' warn' : '');
+
+  /* match/tx 进度条 */
+  var pct = t > 0 ? Math.min(100, m * 100 / t) : 0;
+  el('ratioFill').style.width = pct.toFixed(1) + '%';
+  el('ratioBar').className = 'bar'
+    + (mm > 0 ? ' bad' : (t > 0 && m === t ? ' ok' : (m < t ? ' warn' : '')));
+  el('ratioTxt').textContent = t > 0
+    ? pct.toFixed(1) + '%  (' + fmt(m) + ' / ' + fmt(t) + ')'
+    : '暂无发送';
+
+  /* 卡片时间戳 */
+  el('statAge').textContent = s.boot_t
+    ? ('统计自 ' + s.boot_t) : '等待 [stat] 行';
+}
+
+/* ============================================================
+   链路健康
+   ============================================================ */
+var STATE_CLS = {
+  RUN:        ['green',  'RUN'],
+  STOPPED:    ['dim',    'STOPPED'],
+  BUSOFF:     ['red',    'BUS-OFF'],
+  RECOVERING: ['yellow', 'RECOVERING'],
+  LATCHED:    ['red',    'LATCHED']
+};
+
+function renderHealth(s){
+  var h = s.stats;
+  var sc = STATE_CLS[h.state] || ['dim', h.state || '-'];
+  var dot = el('vState');
+  dot.className = 'v';
+  dot.innerHTML = '<span class="statedot ' + (sc[0] === 'dim' ? '' : sc[0])
+                + '"></span>' + esc(sc[1]);
+
+  function num(id, val, warnAbove){
+    var n = el(id);
+    var v = (val === null || val === undefined) ? null : val;
+    n.textContent = v === null ? '-' : fmt(v);
+    n.className = 'v' + (v === null ? ' dim'
+      : v === 0 ? ' green'
+      : (warnAbove && v > 0) ? ' yellow' : ' dim');
+    return n;
+  }
+  /* tec/rec：0 绿，>0 黄，bus-off 时红 */
+  num('vTec', h.tec, true);
+  num('vRec', h.rec, true);
+  if (h.state === 'BUSOFF' && ((h.tec || 0) > 0 || (h.rec || 0) > 0)){
+    el('vTec').className = 'v red';
+    el('vRec').className = 'v red';
+  }
+  num('vBusErr', h.bus_err, true);
+
+  /* 队列深度 */
+  var q = h.q || 0, cap = h.q_cap || 0;
+  el('vQ').textContent = cap ? (q + ' / ' + cap) : '-';
+  el('vQ').className = 'v' + (cap ? (q / cap > 0.75 ? ' yellow' : ' green') : ' dim');
+  var qpct = cap > 0 ? Math.min(100, q * 100 / cap) : 0;
+  el('qFill').style.width = qpct.toFixed(1) + '%';
+  el('qBar').className = 'qbar' + (qpct > 75 ? ' hot' : '');
+  el('qTxt').textContent = cap ? (q + ' / ' + cap) : '容量未知';
+
+  /* 锁存故障 */
+  var f = s.fault || {};
+  var latched = !!f.latched;
+  el('vFault').textContent = latched ? '已锁存' : '正常';
+  el('vFault').className = 'v ' + (latched ? 'red' : 'green');
+
+  var hints = [];
+  if (f.busoff) hints.push('累计 bus-off ' + f.busoff + ' 次');
+  if (latched) hints.push('故障已锁存：点「清故障」发 c 才能恢复发送');
+  if (h.state === 'BUSOFF') hints.push('总线无对端时会进 bus-off，切回 loop 模式即可');
+  el('faultHint').textContent = hints.length ? hints.join('；') : '链路正常。';
+  el('faultHint').style.color = (latched || h.state === 'BUSOFF') ? '#ff9d95' : '#54606e';
+}
+
+/* ============================================================
+   曲线（canvas 手绘，无外部库）
+   ============================================================ */
+function drawSeries(canvasId, pts, color, unit, sigKey){
+  var cv = el(canvasId);
+  if (!cv) return;
+  var dpr = window.devicePixelRatio || 1;
+  var w = cv.clientWidth || 300, h = cv.clientHeight || 104;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)){
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  var g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
+  var padL = 4, padR = 4, padT = 8, padB = 14;
+  var iw = Math.max(1, w - padL - padR);
+  var ih = Math.max(1, h - padT - padB);
+
+  /* 背景网格 */
+  g.strokeStyle = '#1b222b';
+  g.lineWidth = 1;
+  for (var i = 0; i <= 3; i++){
+    var y = padT + ih * i / 3;
+    g.beginPath(); g.moveTo(padL, y + .5); g.lineTo(padL + iw, y + .5); g.stroke();
+  }
+
+  var vals = pts.map(function(p){ return p[1]; })
+                .filter(function(v){ return v !== null && v !== undefined; });
+  if (!vals.length){
+    g.fillStyle = '#54606e';
+    g.font = '11px ui-monospace,Consolas,monospace';
+    g.fillText('等待数据…', padL + 4, padT + ih / 2 + 4);
+    return;
+  }
+
+  var vmax = Math.max.apply(null, vals);
+  var vmin = Math.min.apply(null, vals);
+  if (vmax === vmin){ vmax = vmax + (vmax === 0 ? 1 : Math.abs(vmax) * 0.1); }
+  var pad = (vmax - vmin) * 0.12;
+  vmax += pad; vmin = Math.max(0, vmin - pad);
+
+  /* 时间轴：最近 60 秒，固定宽度滚动 */
+  var now = Date.now() / 1000;
+  var span = (st && st.series && st.series.window_s) || 60;
+  var t0 = now - span;
+  function X(t){ return padL + iw * Math.max(0, Math.min(1, (t - t0) / span)); }
+  function Y(v){ return padT + ih * (1 - (v - vmin) / (vmax - vmin)); }
+
+  /* 面积 + 折线 */
+  g.beginPath();
+  var started = false;
+  for (var k = 0; k < pts.length; k++){
+    var v = pts[k][1];
+    if (v === null || v === undefined) continue;
+    var x = X(pts[k][0]), yy = Y(v);
+    if (!started){ g.moveTo(x, yy); started = true; }
+    else g.lineTo(x, yy);
+  }
+  if (started){
+    g.strokeStyle = color;
+    g.lineWidth = 1.6;
+    g.lineJoin = 'round';
+    g.stroke();
+
+    /* 末点高亮 */
+    var last = null;
+    for (var j = pts.length - 1; j >= 0; j--){
+      if (pts[j][1] !== null && pts[j][1] !== undefined){ last = pts[j]; break; }
+    }
+    if (last){
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(X(last[0]), Y(last[1]), 2.6, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  /* 轴标注 */
+  g.fillStyle = '#54606e';
+  g.font = '10px ui-monospace,Consolas,monospace';
+  g.fillText(vmax.toFixed(vmax < 10 ? 1 : 0) + unit, padL + 1, padT + 8);
+  g.fillText('-60s', padL + 1, h - 3);
+  var nowTxt = 'now';
+  g.fillText(nowTxt, w - padR - g.measureText(nowTxt).width, h - 3);
+}
+
+function renderCharts(s){
+  var ser = s.series || {rate: [], lat: []};
+  var rate = ser.rate || [], lat = ser.lat || [];
+
+  var lastRate = null, lastLat = null;
+  for (var i = rate.length - 1; i >= 0; i--){
+    if (rate[i][1] !== null){ lastRate = rate[i][1]; break; }
+  }
+  for (var j = lat.length - 1; j >= 0; j--){
+    if (lat[j][1] !== null){ lastLat = lat[j][1]; break; }
+  }
+  el('rateNow').textContent = lastRate === null ? '-' : (lastRate.toFixed(1) + ' 帧/s');
+  el('latNow').textContent = lastLat === null ? '-'
+    : (lastLat < 1000 ? (lastLat.toFixed(0) + ' us')
+                      : (lastLat / 1000).toFixed(2) + ' ms');
+
+  drawSeries('cRate', rate, '#2f81f7', '', 'rate');
+  drawSeries('cLat',  lat,  '#3fb950', 'us', 'lat');
+}
+
+/* ============================================================
+   收发流水
+   ============================================================ */
+function hexBytes(arr){
+  if (!arr || !arr.length) return '-';
+  return arr.map(function(b){
+    return ('0' + (b & 0xFF).toString(16).toUpperCase()).slice(-2);
+  }).join(' ');
+}
+
+function renderFlow(s){
+  var rows = (s.recent || []).slice().reverse();   /* 最新在上 */
+  var sig = rows.map(function(p){
+    return p.seq + ':' + p.ok + ':' + (p.lat_us === null ? '' : p.lat_us)
+         + ':' + (p.t_tx || '') + ':' + (p.t_rx || '');
+  }).join('|');
+  el('flowCount').textContent = rows.length + ' 条（最新在上）';
+  if (sig === flowSig) return;
+  flowSig = sig;
+
+  var body = el('flowBody');
+  if (!rows.length){
+    body.innerHTML = '<tr class="empty"><td colspan="7">'
+                   + '还没有收发记录，点下面「突发测试」或让固件跑起来</td></tr>';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < rows.length; i++){
+    var p = rows[i];
+    var bad = (p.ok === 0);
+    var lat = (p.lat_us === null || p.lat_us === undefined) ? '-'
+            : (p.lat_us < 1000 ? p.lat_us + 'us'
+                               : (p.lat_us / 1000).toFixed(2) + 'ms');
+    var t = p.t_rx || p.t_tx || '-';
+    html += '<tr class="' + (bad ? 'bad' : '') + '">'
+          + '<td>' + esc(t) + '</td>'
+          + '<td>' + esc(p.seq === null ? '-' : p.seq) + '</td>'
+          + '<td>' + esc(p.idHex || '-') + '</td>'
+          + '<td>' + esc(p.dlc === null ? '-' : p.dlc) + '</td>'
+          + '<td class="bytes">' + esc(hexBytes(p.dataRx || p.dataTx)) + '</td>'
+          + '<td>' + esc(lat) + '</td>'
+          + '<td class="' + (bad ? 'no' : (p.ok === 1 ? 'ok' : '')) + '">'
+          + (bad ? '✕ ok=0' : (p.ok === 1 ? '✓' : '等待 rx'))
+          + '</td></tr>';
+  }
+  body.innerHTML = html;
+}
+
+/* ============================================================
+   顶栏药丸
+   ============================================================ */
+function renderPills(s){
+  var se = s.serial || {};
+  if (se.ok){
+    setPill('pillSer', '串口 ' + (se.port || '?') + ' @ ' + (se.baud || '?'), 'ok');
+  } else {
+    /* 药丸只放短原因，完整异常留给下面的横幅（否则顶栏会被顶到换行） */
+    var why = se.error || se.status || '未连接';
+    var short = /denied|Permission/i.test(why) ? '被占用'
+              : /not found|cannot find|找不到/i.test(why) ? '不存在'
+              : /--no-serial/i.test(why) ? '未启用'
+              : why.length > 18 ? why.slice(0, 16) + '…' : why;
+    setPill('pillSer', '串口不可用 · ' + short, 'bad');
+  }
+
+  var d = s.dev || {};
+  var mode = d.mode || null;
+  setPill('pillMode', '模式 ' + (mode || '-'),
+          mode === 'loop' ? 'acc' : (mode === 'bus' ? 'warn' : ''));
+  el('modeHint').textContent = mode === 'loop'
+    ? '零器件回环，正常状态'
+    : (mode === 'bus' ? '真实总线：无对端会 bus-off' : '等待 [cfg] 行');
+
+  setPill('pillRate', '波特率 ' + (d.rate ? (d.rate / 1000) + 'k' : '-'), '');
+
+  var stt = s.stats || {};
+  var online = !!stt.state || !!d.version;
+  if (online){
+    var cls = stt.state === 'RUN' ? 'ok'
+            : (stt.state === 'BUSOFF' || stt.state === 'LATCHED') ? 'bad' : 'warn';
+    setPill('pillDev', '设备在线' + (d.version ? ' v' + d.version : '')
+          + (stt.state ? ' · ' + stt.state : ''), cls);
+  } else {
+    setPill('pillDev', '设备离线（无串口输出）', 'bad');
+  }
+
+  /* 分段按钮：跟着设备真实模式/波特率走，不是浏览器本地记忆 */
+  highlight('segMode', [['m loop', mode === 'loop'], ['m bus', mode === 'bus']]);
+  highlight('segRate', [
+    ['b 125000', d.rate === 125000], ['b 250000', d.rate === 250000],
+    ['b 500000', d.rate === 500000], ['b 1000000', d.rate === 1000000]
+  ]);
+
+  /* 下发失败要说明原因 */
+  if (!se.ok){
+    showBanner('串口不可用：' + (se.error || se.status || '未知原因')
+             + '　服务器每 3 秒自动重连；也可用 --no-serial 只开页面。', true);
+  } else {
+    showBanner('');
+  }
+
+  /* 设备的过滤器判定 */
+  var f = s.flt;
+  if (f){
+    el('fltHint').textContent = '最近判定：id=' + (f.id === null ? '-' : '0x' + f.id.toString(16).toUpperCase())
+      + ' mask=' + (f.mask === null ? '-' : '0x' + f.mask.toString(16).toUpperCase())
+      + ' → ' + (f.result || '?');
+    el('fltHint').style.color = f.result === 'accept' ? '#7ee787' : '#8b949e';
+    if (f.id !== null && document.activeElement !== el('inFltId'))
+      el('inFltId').value = '0x' + f.id.toString(16).toUpperCase().padStart(3, '0');
+    if (f.mask !== null && document.activeElement !== el('inFltMask'))
+      el('inFltMask').value = '0x' + f.mask.toString(16).toUpperCase().padStart(3, '0');
+  } else {
+    el('fltHint').textContent = '过滤器判定结果会显示在这里。';
+    el('fltHint').style.color = '#54606e';
+  }
+
+  /* 突发结果 */
+  var b = s.burst;
+  if (b){
+    var lost = (b.sent || 0) - (b.ok || 0);
+    el('burstHint').textContent = '突发 n=' + b.n + '　发 ' + b.sent
+      + ' / 成功 ' + b.ok + '　用时 ' + b.elapsed_ms + 'ms'
+      + (b.fps ? '　' + b.fps + ' 帧/秒' : '')
+      + (lost > 0 ? '　⚠ 丢 ' + lost + ' 帧' : '　✓ 全部成功');
+    el('burstHint').style.color = lost > 0 ? '#ff9d95' : '#7ee787';
+  }
+}
+
+function highlight(segId, pairs){
+  var btns = el(segId).querySelectorAll('button');
+  for (var i = 0; i < btns.length; i++){
+    for (var j = 0; j < pairs.length; j++){
+      if (btns[i].getAttribute('data-cmd') === pairs[j][0]){
+        if (pairs[j][1]) btns[i].classList.add('on');
+        else btns[i].classList.remove('on');
+      }
+    }
+  }
+}
+
+/* ============================================================
+   日志面板
+   ============================================================ */
+function clearLog(){
+  el('tSerial').textContent = '';
+}
+function toggleFollow(){
+  follow = !follow;
+  el('btnFollow').classList.toggle('on', follow);
+  if (follow){ el('tSerial').scrollTop = el('tSerial').scrollHeight; }
+}
+function appendLog(lines){
+  if (!lines || !lines.length) return;
+  var pane = el('tSerial');
+  var frag = document.createDocumentFragment();
+  for (var i = 0; i < lines.length; i++){
+    var ln = lines[i];
+    var span = document.createElement('span');
+    span.className = 'l-' + (ln.kind || 'raw');
+    span.textContent = '[' + ln.t + '] ' + ln.text + '\n';
+    frag.appendChild(span);
+  }
+  pane.appendChild(frag);
+  /* 超过 4000 个节点就砍掉前面一半，避免长时间跑变卡 */
+  if (pane.childNodes.length > 4000){
+    for (var k = 0; k < 2000 && pane.firstChild; k++){
+      pane.removeChild(pane.firstChild);
+    }
+  }
+  if (follow) pane.scrollTop = pane.scrollHeight;
+}
+function showBanner(msg, info){
+  var b = el('banner');
+  if (!msg){ b.style.display = 'none'; return; }
+  b.textContent = msg;
+  b.className = 'banner' + (info ? ' info' : '');
+  b.style.display = 'block';
+}
+
+/* ============================================================
+   轮询
+   ============================================================ */
+async function poll(){
+  try{
+    /* 增量日志走单独的游标，state 里只带新增的几行 */
+    var s = await jget('/api/state?log_since=' + logSince);
+    st = s;
+    offlineSince = null;
+    if (seemsOk(s)) setPill('pillUpd', '已连接 ' + (s.server ? s.server.now : ''), 'ok');
+
+    logSince = s.log_seq || logSince;
+    appendLog(s.logs);
+
+    renderPills(s);
+    renderCounts(s);
+    renderHealth(s);
+    renderCharts(s);
+    renderFlow(s);
+  }catch(e){
+    if (offlineSince === null) offlineSince = Date.now();
+    var secs = Math.round((Date.now() - offlineSince) / 1000);
+    setPill('pillUpd', '服务器断开 ' + secs + 's', 'bad');
+    setPill('pillDev', '服务器无响应', 'bad');
+    showBanner('连不上服务器（' + e.message + '）。'
+             + '确认 can_lab_server.py 还在跑，或看它的控制台窗口是否已退出。', false);
+  }
+}
+function seemsOk(s){ return !!(s && s.server); }
+
+/* ============================================================
+   动作
+   ============================================================ */
+async function postCmd(c, opt){
+  var body = JSON.stringify({cmd: c});
+  var r = await jget('/api/cmd', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: body
+  });
+  return r;
+}
+
+async function cmd(c){
+  try{
+    var r = await postCmd(c);
+    if (r && r.ok === false){
+      showBanner('设备命令被拒绝：' + (r.error || '未知原因'), true);
+    }
+  }catch(e){
+    showBanner('发送失败：' + e.message, false);
+  }
+  poll();
+}
+
+/* 输入框 + 参数命令：先本地校验，再拼成 "b 250000" 这样的完整命令 */
+function sendInput(head, inputId){
+  var raw = el(inputId).value.trim();
+  if (!raw){
+    showBanner('请先填 ' + head + ' 的参数', true);
+    return;
+  }
+  cmd(head + ' ' + raw);
+}
+function sendFilter(){
+  var a = el('inFltId').value.trim(), b = el('inFltMask').value.trim();
+  if (!a || !b){ showBanner('过滤器需要 id 和 mask 两个参数', true); return; }
+  cmd('f ' + a + ' ' + b);
+}
+
+async function doReset(){
+  try{
+    var r = await jget('/api/reset', {method:'POST', headers:{'Content-Type':'application/json'},
+                                      body: JSON.stringify({mode:'pulse'})});
+    showBanner(r.pulsed ? '已发出复位脉冲（RTS），板子会重新启动并打印 [boot]。'
+                        : ('复位未执行：' + (r.error || '串口不可用')
+                          + '　解析状态已清空。'), !r.pulsed);
+  }catch(e){ showBanner('复位失败：' + e.message, false); }
+  logSince = 0;
+  clearLog();
+  flowSig = '';
+  poll();
+}
+
+/* 分段按钮：点一下发对应命令 */
+function bindSeg(segId){
+  var btns = el(segId).querySelectorAll('button');
+  for (var i = 0; i < btns.length; i++){
+    btns[i].addEventListener('click', function(){
+      cmd(this.getAttribute('data-cmd'));
+    });
+  }
+}
+bindSeg('segMode');
+bindSeg('segRate');
+
+/* 回车 = 下发 */
+['inId', 'inPeriod', 'inBurst'].forEach(function(id, idx){
+  var heads = ['i', 'p', 'u'];
+  el(id).addEventListener('keydown', function(e){
+    if (e.key === 'Enter') sendInput(heads[idx], id);
+  });
+});
+['inFltId', 'inFltMask'].forEach(function(id){
+  el(id).addEventListener('keydown', function(e){
+    if (e.key === 'Enter') sendFilter();
+  });
+});
+
+/* 窗口尺寸变化要重画 canvas（否则被拉伸模糊） */
+var rzTimer = null;
+window.addEventListener('resize', function(){
+  clearTimeout(rzTimer);
+  rzTimer = setTimeout(function(){ if (st) renderCharts(st); }, 150);
+});
+
+/* 启动 */
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>
