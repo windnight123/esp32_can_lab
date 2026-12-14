@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAN 总线双节点看板 · ESP32 + F103</title>
+<style>
+  :root{
+    --bg:#0d1117; --card:#161b22; --line:#21262d; --ink:#c9d1d9; --ink2:#8b949e;
+    --ok:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#58a6ff;
+    --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",
+            "Microsoft YaHei",sans-serif}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);
+         display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  h1{font-size:16px;margin:0;font-weight:600}
+  .tag{font:11px var(--mono);color:var(--ink2);border:1px solid var(--line);
+       border-radius:10px;padding:1px 8px}
+  .wrap{padding:16px 20px;max-width:1500px;margin:0 auto}
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:repeat(auto-fit,minmax(430px,1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;
+        padding:12px 14px}
+  .card h2{font-size:13px;margin:0 0 10px;font-weight:600;color:var(--ink);
+           display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card h2 .tag{font-weight:400}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--ink2);font-weight:500;font-size:11.5px}
+  td.num{font-family:var(--mono);text-align:right}
+  .pill{display:inline-block;padding:1px 8px;border-radius:10px;font:11px var(--mono)}
+  .pill.ok{background:rgba(63,185,80,.15);color:var(--ok);border:1px solid rgba(63,185,80,.4)}
+  .pill.warn{background:rgba(210,153,34,.15);color:var(--warn);border:1px solid rgba(210,153,34,.4)}
+  .pill.bad{background:rgba(248,81,73,.15);color:var(--bad);border:1px solid rgba(248,81,73,.4)}
+  .banner{padding:10px 14px;border-radius:8px;margin-bottom:14px;
+          border:1px solid;font-size:13px}
+  .banner.ok{background:rgba(63,185,80,.1);border-color:rgba(63,185,80,.4);color:var(--ok)}
+  .banner.bad{background:rgba(248,81,73,.1);border-color:rgba(248,81,73,.4);color:var(--bad)}
+  .banner.unknown{background:rgba(139,148,158,.1);border-color:var(--line);color:var(--ink2)}
+  .banner ul{margin:6px 0 0;padding-left:18px}
+  .mono{font-family:var(--mono)}
+  .muted{color:var(--ink2)}
+  .flow{max-height:280px;overflow:auto;font:11.5px/1.55 var(--mono)}
+  .flow div{padding:1px 0;border-bottom:1px solid rgba(33,38,45,.5);white-space:pre-wrap}
+  .rxtx{color:var(--accent)} .rxrx{color:var(--ok)} .rxbad{color:var(--bad)}
+  .rxpeer{color:var(--warn)}
+  .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  button{background:#21262d;color:var(--ink);border:1px solid var(--line);
+         border-radius:6px;padding:4px 10px;font:12px var(--mono);cursor:pointer}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  button:active{transform:translateY(1px)}
+  input{background:#0d1117;color:var(--ink);border:1px solid var(--line);
+        border-radius:6px;padding:4px 8px;font:12px var(--mono);width:130px}
+  .kv{display:flex;justify-content:space-between;font-size:12.5px;
+      padding:3px 0;border-bottom:1px solid rgba(33,38,45,.6)}
+  .kv span:last-child{font-family:var(--mono)}
+  canvas{width:100%;height:86px;display:block}
+/* ---- 故障测试面板 ---- */
+.ft-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin-top:10px; }
+.ft-type { border:1px solid #2a3a4a; border-radius:8px; padding:10px; cursor:pointer;
+           background:#151d26; transition:border-color .15s, background .15s; }
+.ft-type:hover { border-color:#3d6fa5; background:#1a2531; }
+.ft-type.sel { border-color:#4a9eff; background:#1a2b3d; box-shadow:0 0 0 1px #4a9eff inset; }
+.ft-type .nm { font-weight:600; color:#dce6f0; font-size:13px; }
+.ft-type .ds { color:#7f8fa3; font-size:11px; margin-top:4px; line-height:1.45; }
+.ft-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+.ft-row label { color:#8fa3b8; font-size:12px; }
+.ft-row input[type=number], .ft-row select {
+  background:#0e151c; color:#dce6f0; border:1px solid #2a3a4a; border-radius:5px;
+  padding:5px 8px; font-size:12px; font-family:inherit; }
+.ft-row input[type=number] { width:78px; }
+.ft-btn { background:#2563a8; color:#fff; border:0; border-radius:6px;
+          padding:8px 16px; font-size:13px; cursor:pointer; font-family:inherit; }
+.ft-btn:hover:not(:disabled) { background:#2f78c4; }
+.ft-btn:disabled { background:#2a3642; color:#5c6b7a; cursor:not-allowed; }
+.ft-btn.danger { background:#a83232; }
+.ft-btn.danger:hover:not(:disabled) { background:#c43a3a; }
+.ft-prog { height:6px; background:#1a222c; border-radius:3px; overflow:hidden; margin-top:12px; }
+.ft-prog > div { height:100%; background:linear-gradient(90deg,#2563a8,#4a9eff); width:0%;
+                 transition:width .25s; }
+.ft-phase { color:#9fb3c8; font-size:12px; margin-top:8px; min-height:18px; }
+.ft-verdict { display:inline-block; padding:3px 10px; border-radius:4px; font-size:12px;
+              font-weight:600; margin-left:8px; }
+.ft-verdict.pass { background:#1c4029; color:#6ee787; }
+.ft-verdict.fail { background:#4a1c1c; color:#ff8080; }
+.ft-verdict.attention { background:#4a3d1c; color:#f0c674; }
+.ft-verdict.info { background:#1c3340; color:#6fc3e7; }
+.ft-verdict.aborted { background:#3a3a3a; color:#aaa; }
+.ft-log { background:#0b1017; border:1px solid #1e2833; border-radius:6px; padding:10px;
+          max-height:230px; overflow-y:auto; font:11px/1.6 ui-monospace,Consolas,monospace;
+          color:#8fa3b8; margin-top:10px; }
+.ft-log .t { color:#556677; }
+.ft-log .hl { color:#f0c674; }
+.ft-summary { background:#131c26; border-left:3px solid #4a9eff; padding:10px 12px;
+              border-radius:5px; margin-top:10px; color:#c8d6e4; font-size:13px; line-height:1.6; }
+.ft-table { width:100%; border-collapse:collapse; margin-top:10px; font-size:12px; }
+.ft-table th { text-align:left; color:#7f8fa3; font-weight:500; padding:6px 8px;
+               border-bottom:1px solid #253140; }
+.ft-table td { padding:6px 8px; border-bottom:1px solid #1a222c; color:#c8d6e4; }
+.ft-table td:first-child { color:#9fb3c8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CAN 总线双节点看板</h1>
+  <span class="tag" id="uptime">-</span>
+  <span class="tag" id="clock">-</span>
+  <span class="tag">ESP32 发 0x102 / F103 发 0x101</span>
+  <span style="flex:1"></span>
+  <span class="tag">真实总线下 match 恒 0 属正常，看 peer</span>
+</header>
+
+<div class="wrap">
+  <div id="verdict" class="banner unknown">正在连接…</div>
+
+  <div class="grid g2" id="nodes"></div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>跨节点对账 <span class="tag">比「帧/秒」而非绝对值 —— 两端计数起点不同、轮询间隔不定</span></h2>
+    <table>
+      <thead><tr><th>方向</th><th>peer 累计</th><th>对端 tx 累计</th>
+        <th>本段 Δpeer</th><th>本段 Δtx</th>
+        <th>收速率</th><th>发速率</th><th>判定</th></tr></thead>
+      <tbody id="recon"><tr><td colspan="8" class="muted">等待数据…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="card" style="margin-top:14px" id="faultCard">
+    <h2>故障测试
+      <span class="tag">服务端执行 · 前端只展示 · 关掉页面测试仍会继续</span>
+    </h2>
+
+    <div class="ft-grid" id="ftTypes"></div>
+
+    <div class="ft-row" id="ftParams"></div>
+
+    <div class="ft-row">
+      <button class="ft-btn" id="ftStart">▶ 开始测试</button>
+      <button class="ft-btn danger" id="ftStop" disabled>■ 停止</button>
+      <button class="ft-btn" id="ftReset" style="background:#2a3642">重置</button>
+      <span class="ft-phase" id="ftPhase"></span>
+    </div>
+
+    <div class="ft-prog"><div id="ftBar"></div></div>
+
+    <div id="ftResult"></div>
+    <div class="ft-log" id="ftLog"><span class="t">等待启动…</span></div>
+  </div>
+
+</div>
+
+<script>
+var NODE_ORDER = [];
+var lastLogSeq = {};
+var flowBuf = {};
+var FLOW_CAP = 120;
+
+function el(id){ return document.getElementById(id); }
+function esc(s){
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function fmt(n){
+  if (n === null || n === undefined) return '-';
+  return String(n);
+}
+
+/* ---------- 节点卡片骨架 ---------- */
+function buildNode(name){
+  var d = document.createElement('div');
+  d.className = 'card';
+  d.id = 'node-' + name;
+  d.innerHTML =
+    '<h2>' + esc(name) + ' <span class="tag" id="port-'+name+'">-</span>' +
+    '<span class="pill" id="st-'+name+'">-</span></h2>' +
+    '<div id="kv-'+name+'"></div>' +
+    '<h2 style="margin-top:12px">链路健康</h2>' +
+    '<div id="health-'+name+'"></div>' +
+    '<h2 style="margin-top:12px">吞吐（最近 60 秒）</h2>' +
+    '<canvas id="cv-'+name+'"></canvas>' +
+    '<h2 style="margin-top:12px">收发流水 <span class="tag" id="flowc-'+name+'">0</span></h2>' +
+    '<div class="flow" id="flow-'+name+'"></div>' +
+    '<div class="btns">' +
+      '<input id="cmd-'+name+'" placeholder="命令，如 s / mbus">' +
+      '<button data-node="'+name+'" data-act="send">发送</button>' +
+      '<button data-node="'+name+'" data-act="r">清统计</button>' +
+      '<button data-node="'+name+'" data-act="reset">RTS 复位</button>' +
+    '</div>';
+  return d;
+}
+
+function ensureNodes(names){
+  var box = el('nodes');
+  names.forEach(function(n){
+    if (NODE_ORDER.indexOf(n) >= 0) return;
+    NODE_ORDER.push(n);
+    box.appendChild(buildNode(n));
+    if (!flowBuf[n]) flowBuf[n] = [];
+  });
+}
+
+/* ---------- 命令按钮 ---------- */
+document.addEventListener('click', function(ev){
+  var b = ev.target.closest ? ev.target.closest('button[data-act]') : null;
+  if (!b) return;
+  var node = b.getAttribute('data-node');
+  var act = b.getAttribute('data-act');
+  if (act === 'send'){
+    var inp = el('cmd-' + node);
+    var c = (inp.value || '').trim();
+    if (!c) return;
+    api('/api/cmd', 'POST', {node: node, cmd: c}).then(function(){ inp.value = ''; });
+  } else if (act === 'r'){
+    api('/api/cmd', 'POST', {node: node, cmd: 'r'});
+  } else if (act === 'reset'){
+    if (!confirm('向 ' + node + ' 发 RTS 复位脉冲？\n\n注意：ESP32 复位后会回落 loop 模式，' +
+                 '测总线前需重新下发 mbus。')) return;
+    api('/api/reset', 'POST', {node: node, mode: 'pulse'});
+  }
+});
+document.addEventListener('keydown', function(ev){
+  if (ev.key !== 'Enter') return;
+  var t = ev.target;
+  if (t && t.id && t.id.indexOf('cmd-') === 0){
+    var node = t.id.slice(4);
+    var c = (t.value || '').trim();
+    if (c) api('/api/cmd', 'POST', {node: node, cmd: c}).then(function(){ t.value=''; });
+  }
+});
+
+function api(url, method, body){
+  var opt = {method: method || 'GET', headers: {'Content-Type':'application/json'}};
+  if (body) opt.body = JSON.stringify(body);
+  return fetch(url, opt).then(function(r){ return r.json(); }).catch(function(){ return null; });
+}
+
+/* ---------- 渲染 ---------- */
+function renderNode(name, node){
+  var info = node.info || {}, st = node.state || {};
+  var stats = st.stats || {}, dev = st.dev || {}, fault = st.fault || {};
+
+  el('port-' + name).textContent = info.port + ' @ ' + info.baud;
+
+  var sp = el('st-' + name);
+  var stt = stats.state || '-';
+  sp.textContent = stt;
+  sp.className = 'pill ' + (stt === 'RUN' ? 'ok'
+      : (stt === 'BUSOFF' || stt === 'LATCHED') ? 'bad' : 'warn');
+
+  var kv = [
+    ['固件', (dev.fw_name || '') + ' ' + (dev.version || '')],
+    ['模式', fmt(dev.mode)],
+    ['波特率', fmt(dev.rate)],
+    ['发送 ID', dev.id === null || dev.id === undefined ? '-' : '0x' + Number(dev.id).toString(16).toUpperCase()],
+    ['串口', info.status],
+    ['最后一行', info.age_s === null || info.age_s === undefined ? '-' : info.age_s + ' 秒前'],
+  ];
+  el('kv-' + name).innerHTML = kv.map(function(r){
+    return '<div class="kv"><span class="muted">' + esc(r[0]) + '</span><span>' +
+           esc(r[1] === null || r[1] === undefined || r[1] === '' ? '-' : r[1]) +
+           '</span></div>';
+  }).join('');
+
+  /* 链路健康 */
+  var tec = stats.tec || 0, rec = stats.rec || 0;
+  var cls = function(v){ return 'pill ' + (v ? 'bad' : 'ok'); };
+  var rows = [
+    ['tx', stats.tx, '本端发出的帧'],
+    ['peer', stats.peer, '收到的对端帧 —— 真实总线下靠它判链路'],
+    ['rx', stats.rx, '收到的总线帧总数'],
+    ['match', stats.match, '本机回声校验通过（真实总线恒 0 正常）'],
+    ['mismatch', stats.mismatch, '内容不符且非对端帧 —— 正常应为 0'],
+    ['drop', stats.drop, '队列满丢弃'],
+    ['tec', tec, '发送错误计数'],
+    ['rec', rec, '接收错误计数'],
+  ];
+  var extra = [];
+  ['other', 'skip', 'hwerr', 'err', 'bof', 'rcv', 'latched', 'bus_err']
+    .forEach(function(k){
+      var v = stats[k];
+      if (v !== undefined && v !== null) extra.push([k, v]);
+    });
+
+  var html = rows.map(function(r){
+    var bad = isBadNow(name, r[0], r[1]);
+    return '<div class="kv"><span class="muted">' + esc(r[0]) +
+           (bad ? ' <span class="pill bad">异常</span>' : '') +
+           '</span><span>' + fmt(r[1]) + '</span></div>';
+  }).join('');
+  if (extra.length){
+    /* 逐项渲染成独立小格。之前把 8 个字段塞进一个 <span> 用空格分隔，
+       长文本会被 flex 挤压成"只有名字没有值"的观感，看不清。 */
+    html += '<div style="margin-top:6px">' +
+            '<div class="muted" style="font-size:11.5px;margin-bottom:4px">其他计数</div>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+            extra.map(function(e){
+              // 同样按增量：正在增长的计数标红，历史累计的只作中性展示
+              var growing = isBadNow(name, e[0], e[1]);
+              var style = growing
+                ? 'border:1px solid var(--bad);color:var(--bad)'
+                : 'border:1px solid var(--line)';
+              return '<span class="pill" style="' + style + '">' +
+                     esc(e[0]) + ' <b style="color:inherit">' + esc(e[1]) +
+                     '</b></span>';
+            }).join('') +
+            '</div></div>';
+  }
+  if (fault && fault.latched){
+    html += '<div class="kv"><span class="muted">故障</span><span>' +
+            '<span class="pill bad">已锁存</span></span></div>';
+  }
+  el('health-' + name).innerHTML = html;
+
+  /* 流水 */
+  if (st.logs && st.logs.length){
+    var buf = flowBuf[name];
+    st.logs.forEach(function(l){
+      var key = l.id;
+      if (lastLogSeq[name] !== undefined && key <= lastLogSeq[name]) return;
+      buf.push(l);
+      if (key > (lastLogSeq[name] === undefined ? -1 : lastLogSeq[name]))
+        lastLogSeq[name] = key;
+    });
+    if (buf.length > FLOW_CAP) buf.splice(0, buf.length - FLOW_CAP);
+    el('flowc-' + name).textContent = buf.length + ' 行';
+    el('flow-' + name).innerHTML = buf.slice().reverse().map(function(l){
+      var cls2 = l.kind === 'tx' ? 'rxtx'
+               : l.kind === 'rx' ? 'rxrx'
+               : l.kind === 'rxbad' ? 'rxbad' : 'muted';
+      return '<div class="' + cls2 + '">' + esc(l.text || l.raw || '') + '</div>';
+    }).join('');
+  }
+
+  drawRate(name, st.series || {});
+}
+
+/* ---------- 增量判定：历史累计值不能当故障 ---------- */
+/*
+ * mismatch / fail / err / drop / tec / rec 都是**上电以来的累计值**。
+ * 板子可能已经跑了几十分钟，页面一打开这些数就是几十上百；
+ * 若按绝对值标红，等于给每个历史错误都挂一条假告警（实测 F103 一开机
+ * 就带 mismatch=23、fail=4、drop=466）。
+ *
+ * 正确判据是「本次会话是否还在增长」：记住上一次的读数，只看增量。
+ * 首次见到某个计数不判（没有基线），从第二次采样起才判。
+ */
+var __counterPrev = {};      // key = node|counter -> 上次读数
+
+function isBadNow(node, key, val){
+  if (key !== 'mismatch' && key !== 'fail' && key !== 'err' &&
+      key !== 'tec' && key !== 'rec' && key !== 'drop' && key !== 'hwerr' &&
+      key !== 'other' && key !== 'skip' && key !== 'bof' &&
+      key !== 'rcv' && key !== 'bus_err'){
+    return false;
+  }
+  var v = (val === null || val === undefined) ? 0 : Number(val);
+  var k = node + '|' + key;
+  var prev = __counterPrev[k];
+  __counterPrev[k] = v;
+  if (prev === undefined) return false;   // 首次：没有基线，不判
+  if (v < prev) return false;             // 计数器被清零过，重新建立基线
+  return v > prev;                        // 只有"还在涨"才算异常
+}
+
+/* ---------- 简化帧率曲线 ---------- */
+function drawRate(name, series){
+  var cv = el('cv-' + name);
+  if (!cv) return;
+  var dpr = window.devicePixelRatio || 1;
+  var w = cv.clientWidth || 400, h = cv.clientHeight || 86;
+  if (cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)){
+    cv.width = Math.round(w*dpr); cv.height = Math.round(h*dpr);
+  }
+  var g = cv.getContext('2d');
+  g.setTransform(dpr,0,0,dpr,0,0);
+  g.clearRect(0,0,w,h);
+  g.strokeStyle = '#1b222b'; g.lineWidth = 1;
+  for (var i=0;i<=2;i++){
+    var y = 8 + (h-22)*i/2;
+    g.beginPath(); g.moveTo(4,y+.5); g.lineTo(w-4,y+.5); g.stroke();
+  }
+  /* 帧率直接由 peer 差分估算：不依赖 series，两端都能用 */
+  var st = (window.__last && window.__last.nodes && window.__last.nodes[name])
+           ? window.__last.nodes[name].state : null;
+  if (!st){ 
+    g.fillStyle = '#54606e'; g.font = '11px ui-monospace,Consolas,monospace';
+    g.fillText('等待数据…', 8, h/2+4); return;
+  }
+  var pts = (st.series && st.series.rate) ? st.series.rate : [];
+  if (!pts.length){
+    g.fillStyle = '#54606e'; g.font = '11px ui-monospace,Consolas,monospace';
+    g.fillText('采样中…', 8, h/2+4); return;
+  }
+  var vals = pts.map(function(p){return p[1];})
+                .filter(function(v){return v!==null&&v!==undefined;});
+  if (!vals.length){
+    g.fillStyle = '#54606e'; g.font = '11px ui-monospace,Consolas,monospace';
+    g.fillText('采样中…', 8, h/2+4); return;
+  }
+  var vmax = Math.max.apply(null, vals), vmin = 0;
+  if (vmax === vmin) vmax = vmin + 1;
+  var t0 = pts[0][0], t1 = pts[pts.length-1][0];
+  if (t1 <= t0) t1 = t0 + 1;
+  g.beginPath();
+  var started = false;
+  pts.forEach(function(p){
+    if (p[1]===null||p[1]===undefined) return;
+    var x = 4 + (w-8)*(p[0]-t0)/(t1-t0);
+    var y = 8 + (h-22)*(1-(p[1]-vmin)/(vmax-vmin));
+    if (!started){ g.moveTo(x,y); started = true; } else g.lineTo(x,y);
+  });
+  if (started){
+    g.strokeStyle = '#58a6ff'; g.lineWidth = 1.6; g.stroke();
+    g.fillStyle = '#8b949e'; g.font = '10px ui-monospace,Consolas,monospace';
+    g.fillText('峰值 ' + vmax.toFixed(1) + ' 帧/s', 6, h-4);
+  }
+}
+
+/* ---------- 对账 ---------- */
+function renderRecon(rec){
+  var tb = el('recon');
+  if (!rec || !rec.rows || !rec.rows.length){
+    tb.innerHTML = '<tr><td colspan="8" class="muted">等待两端数据…</td></tr>';
+    return;
+  }
+  tb.innerHTML = rec.rows.map(function(r){
+    var pill;
+    if (r.ok === null || r.ok === undefined){
+      pill = '<span class="pill warn" title="' + esc(r.note || '') + '">待定</span>';
+    } else {
+      pill = '<span class="pill ' + (r.ok ? 'ok' : 'bad') + '">' +
+             (r.ok ? '一致' : '不一致') + '</span>';
+    }
+    var rp = (r.rate_peer === undefined || r.rate_peer === null) ? '-' : r.rate_peer;
+    var rt = (r.rate_tx === undefined || r.rate_tx === null) ? '-' : r.rate_tx;
+    return '<tr><td>' + esc(r.direction) + '</td>' +
+           '<td class="num">' + fmt(r.peer) + '</td>' +
+           '<td class="num">' + fmt(r.sender_tx) + '</td>' +
+           '<td class="num">' + fmt(r.d_peer) + '</td>' +
+           '<td class="num">' + fmt(r.d_tx) + '</td>' +
+           '<td class="num">' + rp + '</td>' +
+           '<td class="num">' + rt + '</td>' +
+           '<td>' + pill + '</td></tr>';
+  }).join('');
+}
+
+function renderVerdict(rec){
+  var v = el('verdict');
+  var cls = (rec && rec.verdict) || 'unknown';
+  v.className = 'banner ' + cls;
+  var txt = cls === 'ok' ? '✅ 双向链路正常，两端互相可见'
+          : cls === 'bad' ? '❌ 发现异常'
+          : '⏳ 等待数据…';
+  var html = esc(txt);
+  if (rec && rec.problems && rec.problems.length){
+    html += '<ul>' + rec.problems.map(function(p){
+      return '<li>' + esc(p) + '</li>';
+    }).join('') + '</ul>';
+  }
+  if (rec && rec.notes && rec.notes.length){
+    html += '<ul style="color:var(--ink2)">' + rec.notes.map(function(p){
+      return '<li>' + esc(p) + '</li>';
+    }).join('') + '</ul>';
+  }
+  v.innerHTML = html;
+}
+
+/* ---------- 故障测试 ---------- */
+var FT = { types: [], sel: null, last: null, pollTimer: null, params: {} };
+
+function ftEsc(s){ return String(s == null ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function loadFaultTypes(){
+  fetch('/api/fault/types').then(function(r){ return r.json(); }).then(function(d){
+    FT.types = d.types || [];
+    FT.nodes = d.nodes || [];
+    if (!FT.types.length){ return; }
+    renderFtTypes();
+    selectFtType(FT.types[0].id);
+  }).catch(function(e){
+    el('ftTypes').innerHTML = '<span class="ds">无法加载测试类型: ' + ftEsc(e) + '</span>';
+  });
+}
+
+function renderFtTypes(){
+  el('ftTypes').innerHTML = FT.types.map(function(t){
+    return '<div class="ft-type" data-id="' + ftEsc(t.id) + '">' +
+           '<div class="nm">' + ftEsc(t.name) + '</div>' +
+           '<div class="ds">' + ftEsc(t.desc) + '</div></div>';
+  }).join('');
+  Array.prototype.forEach.call(el('ftTypes').children, function(div){
+    div.addEventListener('click', function(){ selectFtType(div.getAttribute('data-id')); });
+  });
+}
+
+function selectFtType(id){
+  FT.sel = id;
+  Array.prototype.forEach.call(el('ftTypes').children, function(div){
+    div.classList.toggle('sel', div.getAttribute('data-id') === id);
+  });
+  renderFtParams();
+}
+
+function renderFtParams(){
+  var t = FT.types.filter(function(x){ return x.id === FT.sel; })[0];
+  if (!t){ el('ftParams').innerHTML = ''; return; }
+  var d = t.defaults || {};
+  var h = '';
+
+  var nodeSel = function(key, cur){
+    var opts = (FT.nodes || []).map(function(n){
+      return '<option value="' + ftEsc(n) + '"' + (n === cur ? ' selected' : '') + '>' + ftEsc(n) + '</option>';
+    }).join('');
+    return '<label>' + ftEsc(key) + '</label>' +
+           '<select data-p="target">' + opts + '</select>';
+  };
+
+  if (FT.sel === 'timeout'){
+    h += nodeSel('暂停哪个节点', d.target || 'F103');
+    h += '<label>暂停时长(ms)</label><input type="number" data-p="pause_ms" value="' + (d.pause_ms||6000) + '" min="2500" step="500">';
+    h += '<label>期望至少超时次数</label><input type="number" data-p="expect_min" value="' + (d.expect_min||1) + '" min="1">';
+  } else if (FT.sel === 'pause'){
+    h += nodeSel('暂停哪个节点', d.target || 'ESP32');
+    h += '<label>暂停秒数</label><input type="number" data-p="seconds" value="' + (d.seconds||5) + '" min="2" max="60">';
+  } else if (FT.sel === 'burst'){
+    h += nodeSel('从哪个节点突发', d.target || 'ESP32');
+    h += '<label>帧数</label><input type="number" data-p="frames" value="' + (d.frames||200) + '" min="10" max="2000" step="10">';
+  } else if (FT.sel === 'sweep'){
+    h += '<label>目标节点</label><select data-p="target"><option value="ESP32">ESP32（有 p/w 命令）</option></select>';
+    h += '<label>每档驻留(秒)</label><input type="number" data-p="dwell_s" value="' + (d.dwell_s||5) + '" min="2" max="30">';
+    h += '<span class="ds" style="width:100%">档位固定为 10/5/2/1 ms（100~1000 帧/秒）。F103 周期是编译期常量，无法运行时改。</span>';
+  } else if (FT.sel === 'guide'){
+    h += '<span class="ds" style="width:100%">将依次提示：断开 CAN_H → 断开 CAN_L → 断共地 → 对调 TX/RX。' +
+         '每步观察 20 秒并自动记录 tec/bof/err/state 变化。<b>每步做完请恢复接线</b>。</span>';
+    h += '<label>每步观察(秒)</label><input type="number" data-p="dwell_s" value="20" min="5" max="120">';
+  }
+  el('ftParams').innerHTML = h;
+}
+
+function collectFtParams(){
+  var t = FT.types.filter(function(x){ return x.id === FT.sel; })[0];
+  var p = {};
+  Array.prototype.forEach.call(el('ftParams').querySelectorAll('[data-p]'), function(inp){
+    var k = inp.getAttribute('data-p');
+    var v = inp.value;
+    if (inp.type === 'number'){ v = Number(v); }
+    p[k] = v;
+  });
+  if (t && t.defaults){
+    Object.keys(t.defaults).forEach(function(k){
+      if (p[k] === undefined){ p[k] = t.defaults[k]; }
+    });
+  }
+  return p;
+}
+
+function ftStart(){
+  if (!FT.sel){ return; }
+  var body = { type: FT.sel, params: collectFtParams() };
+  el('ftStart').disabled = true;
+  fetch('/api/fault/start', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if (!d.ok){
+      el('ftPhase').textContent = '启动失败: ' + (d.error || '未知');
+      el('ftStart').disabled = false;
+      return;
+    }
+    startFtPolling();
+  }).catch(function(e){
+    el('ftPhase').textContent = '请求失败: ' + e;
+    el('ftStart').disabled = false;
+  });
+}
+
+function ftStop(){
+  fetch('/api/fault/stop', {method:'POST'}).then(function(){ /* 状态轮询会反映 */ });
+}
+
+function ftReset(){
+  fetch('/api/fault/reset', {method:'POST'}).then(function(){
+    FT.last = null;
+    el('ftResult').innerHTML = '';
+    el('ftLog').innerHTML = '<span class="t">已重置</span>';
+    el('ftPhase').textContent = '';
+    el('ftBar').style.width = '0%';
+    el('ftStart').disabled = false;
+    el('ftStop').disabled = true;
+  });
+}
+
+function startFtPolling(){
+  if (FT.pollTimer){ return; }
+  FT.pollTimer = setInterval(pollFault, 600);
+  pollFault();
+}
+
+function pollFault(){
+  fetch('/api/fault/status').then(function(r){ return r.json(); }).then(function(s){
+    FT.last = s;
+    renderFault(s);
+    var running = (s.state === 'running');
+    el('ftStart').disabled = running;
+    el('ftStop').disabled = !running;
+    if (!running && FT.pollTimer && s.state !== 'idle'){
+      clearInterval(FT.pollTimer);
+      FT.pollTimer = null;
+    }
+  }).catch(function(){ /* 忽略瞬时错误 */ });
+}
+
+function renderFault(s){
+  var pct = Math.round((s.progress || 0) * 100);
+  el('ftBar').style.width = pct + '%';
+  el('ftPhase').textContent = s.phase || '';
+
+  /* 日志 */
+  var logHtml = (s.log || []).slice(-200).map(function(x){
+    var ts = new Date(x.t * 1000).toLocaleTimeString();
+    var cls = /^(──|异常|判定|结论)/.test(x.msg) ? 'hl' : '';
+    return '<div class="' + cls + '"><span class="t">' + ts + '</span> ' + ftEsc(x.msg) + '</div>';
+  }).join('');
+  var lg = el('ftLog');
+  var atBottom = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 20;
+  lg.innerHTML = logHtml || '<span class="t">等待启动…</span>';
+  if (atBottom){ lg.scrollTop = lg.scrollHeight; }
+
+  /* 结果 */
+  var r = s.result;
+  if (!r){ el('ftResult').innerHTML = ''; return; }
+  var h = '<div class="ft-summary">' +
+          '<span class="ft-verdict ' + ftEsc(r.verdict) + '">' +
+          (r.verdict === 'pass' ? '通过' : r.verdict === 'fail' ? '失败'
+            : r.verdict === 'attention' ? '需注意' : r.verdict === 'aborted' ? '已中止' : '信息') +
+          '</span>' + ftEsc(r.summary) + '</div>';
+  if (r.rows && r.rows.length){
+    var head = r.rows[0], body = r.rows.slice(1);
+    if (head.length <= 6){
+      h += '<table class="ft-table"><thead><tr>' +
+           head.map(function(x){ return '<th>' + ftEsc(x) + '</th>'; }).join('') +
+           '</tr></thead><tbody>' +
+           body.map(function(row){
+             return '<tr>' + row.map(function(x){ return '<td>' + ftEsc(x) + '</td>'; }).join('') + '</tr>';
+           }).join('') + '</tbody></table>';
+    }
+  }
+  el('ftResult').innerHTML = h;
+}
+
+el('ftStart').addEventListener('click', ftStart);
+el('ftStop').addEventListener('click', ftStop);
+el('ftReset').addEventListener('click', ftReset);
+loadFaultTypes();
+pollFault();
+
+/* ---------- 主循环 ---------- */
+function tick(){
+  api('/api/dual').then(function(d){
+    if (!d || !d.nodes){ return; }
+    window.__last = d;
+    ensureNodes(Object.keys(d.nodes));
+    Object.keys(d.nodes).forEach(function(n){
+      renderNode(n, d.nodes[n]);
+    });
+    renderRecon(d.reconcile);
+    renderVerdict(d.reconcile);
+    if (d.server){
+      el('uptime').textContent = '运行 ' + d.server.uptime_s + ' 秒';
+      el('clock').textContent = d.server.now;
+    }
+  });
+}
+
+tick();
+setInterval(tick, 700);
+</script>
+</body>
+</html>
